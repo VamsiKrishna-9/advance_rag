@@ -5,14 +5,30 @@ from typing import Dict, List
 
 from dotenv import load_dotenv
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Depends
+)
+
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+from fastapi.security import (
+    HTTPBearer,
+    HTTPAuthorizationCredentials
+)
 
 from langchain_core.messages import HumanMessage, AIMessage
 
 from src.rag_pipeline import rag_chain
-from src.api_schemas import ChatRequest, ChatResponse, HealthResponse
+from src.config import embeddings
+
+from src.api_schemas import (
+    ChatRequest,
+    ChatResponse,
+    HealthResponse,
+    EmbedRequest
+)
 
 
 # =========================================================
@@ -28,8 +44,8 @@ load_dotenv(override=True)
 
 app = FastAPI(
     title="Advanced RAG API",
-    description="Conversational Advanced RAG Chatbot using LangChain and FastAPI",
-    version="1.0.0"
+    description="Role-Based Conversational RAG API for MediAI",
+    version="2.0.0"
 )
 
 
@@ -49,7 +65,7 @@ app.add_middleware(
 
 
 # =========================================================
-# 4. SWAGGER BEARER AUTHENTICATION
+# 4. API AUTHENTICATION
 # =========================================================
 
 security = HTTPBearer(auto_error=False)
@@ -81,7 +97,7 @@ def verify_api_key(
 
 
 # =========================================================
-# 5. CONVERSATION HISTORY STORAGE
+# 5. CONVERSATION HISTORY
 # =========================================================
 
 store: Dict[str, List] = {}
@@ -97,6 +113,7 @@ def home():
     return {
         "service": "Advanced RAG API",
         "status": "running",
+        "version": "2.0.0",
         "docs": "/docs"
     }
 
@@ -116,7 +133,61 @@ def health():
 
 
 # =========================================================
-# 8. CHAT API
+# 8. DOCUMENT EMBEDDING API
+# =========================================================
+
+@app.post(
+    "/api/rag/embed",
+    dependencies=[Depends(verify_api_key)]
+)
+def embed_texts(payload: EmbedRequest):
+
+    try:
+
+        texts = [
+            text.strip()
+            for text in payload.texts
+        ]
+
+        if not texts or any(not text for text in texts):
+            raise HTTPException(
+                status_code=400,
+                detail="Texts cannot be empty"
+            )
+
+        vectors = embeddings.embed_documents(texts)
+
+        if len(vectors) != len(texts):
+            raise ValueError(
+                "Embedding count does not match text count"
+            )
+
+        model_name = getattr(
+            embeddings,
+            "model_name",
+            "sentence-transformers/all-MiniLM-L6-v2"
+        )
+
+        return {
+            "embeddings": vectors,
+            "model": model_name
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+
+        print("Embedding Error:", str(e))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to generate document embeddings"
+        )
+
+
+# =========================================================
+# 9. ROLE-BASED CHAT API
 # =========================================================
 
 @app.post(
@@ -137,36 +208,43 @@ def chat(request: ChatRequest):
                 detail="Question cannot be empty"
             )
 
-        # Create session if it does not exist
         if session_id not in store:
             store[session_id] = []
 
-        # Retrieve conversation history
         chat_history = store[session_id]
 
-        # Execute Advanced RAG pipeline
         result = rag_chain.invoke({
+
             "input": question,
-            "chat_history": chat_history[-10:]
+
+            "chat_history": chat_history[-10:],
+
+            "role": request.role or "guest",
+
+            "allowed_categories": (
+                request.allowed_categories
+                if request.allowed_categories is not None
+                else ["common"]
+            )
+
         })
 
-        # Extract answer
         if isinstance(result, dict):
+
             answer = (
                 result.get("answer")
                 or result.get("output")
                 or result.get("response")
                 or str(result)
             )
+
         else:
             answer = str(result)
 
-        # Store user message
         chat_history.append(
             HumanMessage(content=question)
         )
 
-        # Store AI response
         chat_history.append(
             AIMessage(content=answer)
         )
@@ -190,7 +268,7 @@ def chat(request: ChatRequest):
 
 
 # =========================================================
-# 9. CLEAR SESSION HISTORY
+# 10. CLEAR SESSION HISTORY
 # =========================================================
 
 @app.delete(
