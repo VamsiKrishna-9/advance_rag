@@ -10,6 +10,18 @@ from fastembed import TextEmbedding
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
+import hashlib
+
+groq_key = os.getenv("GROQ_API_KEY", "")
+
+print("GROQ KEY CHECK:")
+print("Loaded:", bool(groq_key))
+print("Length:", len(groq_key))
+print("Prefix valid:", groq_key.startswith("gsk_"))
+print(
+    "Fingerprint:",
+    hashlib.sha256(groq_key.encode()).hexdigest()[:12]
+)
 
 
 class FastEmbedEmbeddings(Embeddings):
@@ -37,5 +49,5 @@ embeddings = FastEmbedEmbeddings()
 llm = ChatGroq(
     model="openai/gpt-oss-20b",
     temperature=0,
-    api_key=os.getenv("GROQ_API_KEY")
+    api_key=groq_key
 )
